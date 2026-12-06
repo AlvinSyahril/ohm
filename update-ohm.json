@@ -1,15 +1,13 @@
 {
   "app": "ohm",
-  "version": "0.2.2",
-  "releaseDate": "2026-11-28",
-  "downloadUrl": "https://github.com/AlvinSyahril/ohm/releases/download/v0.2.2/Ohm-Setup-0.2.2.exe",
-  "sha256": "766619ab67cdf461a889256f2df02fd111db0077167653fa90eac9de61119181",
-  "releaseNotesUrl": "https://github.com/AlvinSyahril/ohm/releases/tag/v0.2.2",
+  "version": "0.3.0",
+  "releaseDate": "2026-12-06",
+  "downloadUrl": "https://github.com/AlvinSyahril/ohm/releases/download/v0.3.0/Ohm-Setup-0.3.0.exe",
+  "sha256": "b07325d577f3cdad6ec481e3723302b05197311d3ff60c7b23bc1650def29c8",
+  "releaseNotesUrl": "https://github.com/AlvinSyahril/ohm/releases/tag/v0.3.0",
   "changelog": [
-    "Real Infinity Queue: fresh background autoplay refills with 80-track exclusion memory so long sessions keep discovering new songs",
-    "Audio timeout recovery, global Explore search threading, and localhost-only server CORS hardening",
-    "Home & Queue UI polish: real Artist portraits on Home, card-snapped Related shelves, clean song titles, Queue-aware Selected cuts, uniform Next up controls, and top window hairline",
-    "Playlist drag-to-reorder and collapsible Sync lyric timing offset (-0.5s / +0.5s) in Stage",
-    "Discord Rich Presence live reconnect status updates and cleaner disconnect handling"
+    "Winter / Holiday Edition: ambient snowfall, frosted crystalline player corners, snow-draped player bar with flowing snow-white seek bar, Stage snowfall mode, Lottie Santa sleigh glide, and manual Winter theme toggle above About",
+    "YT Music-style Up Next queue: preserves Played earlier tracks in-session so jumping tracks never wipes your queue, labels queue context cleanly, syncs Shuffle order honestly with Next, and keeps autoplay active automatically",
+    "Anti-repeat radio engine: normalized title and artist deduplication catches duplicate YouTube uploads, persistent 220-track exclusion memory remembers recent sessions, and multi-hop 2-page continuation pools keep refills fresh"
   ]
 }
