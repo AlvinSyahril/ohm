@@ -12,10 +12,8 @@ export const LATEST_RELEASE: ChangelogRelease = {
   version: APP_VERSION,
   label: 'Latest',
   items: [
-    'Real Infinity Queue: background autoplay refills always fetch fresh recommendations with an 80-track exclusion memory so long listening sessions keep discovering new songs.',
-    'Audio timeout recovery & security: upstream stream timeouts automatically retry with a fresh client, and the local server restricts CORS to localhost/127.0.0.1.',
-    'Home & Queue UI polish: real Artist portraits on Home, card-snapped Related shelves, clean song titles, Queue-aware 2-column Selected cuts, uniform Next up controls, and top window hairline.',
-    'Playlist drag-to-reorder & lyric sync offset: drag tracks directly to reorder custom playlists, and nudge synced lyric timing (-0.5s / +0.5s) from the collapsible Sync control in Stage.',
-    'Discord RPC live status: About updates automatically when Discord opens or closes, with cleaner disconnect and error logging.',
+    'Winter / Holiday Edition: ambient snowfall, frosted crystalline player corners, snow-draped player bar with a flowing snow-white seek bar, Stage snowfall mode, periodic Lottie Santa sleigh glide, and a manual Winter theme toggle above About.',
+    'YT Music-style Up Next queue: preserves Played earlier tracks in-session so jumping tracks never wipes your queue, labels queue context clearly, syncs Shuffle order honestly with Next, and enables similar-song autoplay automatically.',
+    'Anti-repeat radio engine: normalized title and artist deduplication catches duplicate YouTube uploads, persistent 220-track exclusion memory remembers recent sessions, and multi-hop 2-page continuation pools keep refills fresh.',
   ],
 };

@@ -3,7 +3,7 @@ import { audioEngine, EQ_PRESETS, EqBands, EqPresetId } from '../audio/audioEngi
 import { DesktopUpdateStatus, type DiscordRpcStatus } from '../lib/desktop';
 import { GLOBAL_TRENDING_TRACKS } from '../utils/recommendationEngine';
 import { appendPlayEvent, loadPlayEvents, type PlayEvent } from '../utils/playStats';
-import { cleanTrackTitle } from '../utils/catalog';
+import { cleanTrackTitle, trackSignature } from '../utils/catalog';
 
 let lastRecordedPlaySession = -1;
 let playSessionSeq = 0;
@@ -160,6 +160,8 @@ export interface StreamMeta {
 interface PlayerState {
   currentTrack: Track | null;
   queue: Track[];
+  sessionPlayed: Track[];
+  queueLabel: string | null;
   history: Track[];
   favorites: Track[];
   playlists: Playlist[];
@@ -175,7 +177,6 @@ interface PlayerState {
   isMuted: boolean;
   repeatMode: RepeatMode;
   shuffle: boolean;
-  autoplay: boolean;
 
   crossfadeSeconds: number;
   eqPreset: EqPresetId;
@@ -194,6 +195,7 @@ interface PlayerState {
   isReceiptOpen: boolean;
   isUpdateModalOpen: boolean;
   isWhatsNewOpen: boolean;
+  holidayMode: boolean;
   discordRpcEnabled: boolean;
   discordClientId: string;
   discordRpcStatus: DiscordRpcStatus;
@@ -240,6 +242,7 @@ interface PlayerState {
   setReceiptOpen: (open: boolean) => void;
   setUpdateModalOpen: (open: boolean) => void;
   setWhatsNewOpen: (open: boolean) => void;
+  toggleHolidayMode: () => void;
   setDiscordRpcEnabled: (enabled: boolean) => void;
   setDiscordClientId: (clientId: string) => void;
   setDiscordRpcStatus: (status: DiscordRpcStatus) => void;
@@ -268,8 +271,9 @@ interface PlayerState {
   setSearchTab: (tab: SearchTab) => Promise<void>;
   loadMoreSearch: () => Promise<void>;
 
-  playTrack: (track: Track, newQueue?: Track[]) => void;
+  playTrack: (track: Track, newQueue?: Track[], contextLabel?: string) => void;
   startRadio: (track: Track) => Promise<void>;
+  jumpToQueueItem: (zone: 'played' | 'current' | 'upcoming', index: number) => void;
   togglePlay: () => void;
   setIsPlaying: (playing: boolean) => void;
   setIsLoadingStream: (loading: boolean) => void;
@@ -282,7 +286,6 @@ interface PlayerState {
   toggleMute: () => void;
   toggleRepeat: () => void;
   toggleShuffle: () => void;
-  toggleAutoplay: () => void;
 
   addToQueue: (track: Track) => void;
   playNext: (track: Track) => void;
@@ -355,6 +358,8 @@ const SESSION_KEY = 'ohm_session';
 interface SavedSession {
   currentTrack: Track | null;
   queue: Track[];
+  sessionPlayed: Track[];
+  queueLabel: string | null;
   currentTime: number;
 }
 const loadSession = (): Partial<SavedSession> => {
@@ -370,6 +375,10 @@ const loadSession = (): Partial<SavedSession> => {
       seen.add(t.id);
       return true;
     });
+    const sessionPlayed = Array.isArray(parsed.sessionPlayed)
+      ? parsed.sessionPlayed.filter(isValidTrack).slice(-25)
+      : [];
+    const queueLabel = typeof parsed.queueLabel === 'string' ? parsed.queueLabel : null;
     const currentTime =
       typeof parsed.currentTime === 'number' && isFinite(parsed.currentTime) && parsed.currentTime >= 0
         ? parsed.currentTime
@@ -377,6 +386,8 @@ const loadSession = (): Partial<SavedSession> => {
     return {
       currentTrack,
       queue,
+      sessionPlayed,
+      queueLabel,
       currentTime: currentTrack ? currentTime : 0,
     };
   } catch {
@@ -508,7 +519,6 @@ interface Prefs {
   isMuted: boolean;
   repeatMode: RepeatMode;
   shuffle: boolean;
-  autoplay: boolean;
   crossfadeSeconds: number;
   eqPreset: EqPresetId;
   eqBands: EqBands;
@@ -532,7 +542,6 @@ const loadPrefs = (): Partial<Prefs> => {
     if (typeof p.isMuted === 'boolean') out.isMuted = p.isMuted;
     if (p.repeatMode === 'off' || p.repeatMode === 'all' || p.repeatMode === 'one') out.repeatMode = p.repeatMode;
     if (typeof p.shuffle === 'boolean') out.shuffle = p.shuffle;
-    if (typeof p.autoplay === 'boolean') out.autoplay = p.autoplay;
     if (typeof p.crossfadeSeconds === 'number' && [0, 3, 6].includes(p.crossfadeSeconds)) {
       out.crossfadeSeconds = p.crossfadeSeconds;
     }
@@ -570,64 +579,161 @@ let exploreCatSeq = 0;
 const exploreCategoryCache = new Map<string, ExploreCategoryData>();
 const restoredSession = loadSession();
 
-const INFINITY_LOW_WATER = 3;
+const INFINITY_LOW_WATER = 4;
+const AUTO_BATCH_SIZE = 14;
+const RADIO_MEMORY_KEY = 'ohm_radio_memory';
+const MAX_RADIO_MEMORY = 220;
 
 let lastNonZeroVolume = 0.85;
 const recentRadioServedIds: string[] = [];
+const recentRadioSigs: string[] = [];
 const radioRollCountBySeed = new Map<string, number>();
+
+(() => {
+  try {
+    const raw = localStorage.getItem(RADIO_MEMORY_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { ids?: unknown; sigs?: unknown };
+    if (Array.isArray(parsed.ids)) {
+      for (const id of parsed.ids) {
+        if (typeof id === 'string' && id) recentRadioServedIds.push(id);
+      }
+      if (recentRadioServedIds.length > MAX_RADIO_MEMORY) {
+        recentRadioServedIds.splice(0, recentRadioServedIds.length - MAX_RADIO_MEMORY);
+      }
+    }
+    if (Array.isArray(parsed.sigs)) {
+      for (const sig of parsed.sigs) {
+        if (typeof sig === 'string' && sig) recentRadioSigs.push(sig);
+      }
+      if (recentRadioSigs.length > MAX_RADIO_MEMORY) {
+        recentRadioSigs.splice(0, recentRadioSigs.length - MAX_RADIO_MEMORY);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+})();
 
 const clampVol = (v: number) => Math.max(0, Math.min(1, v));
 
-function rememberRadioServed(ids: string[]) {
-  for (const id of ids) {
-    const idx = recentRadioServedIds.indexOf(id);
-    if (idx !== -1) recentRadioServedIds.splice(idx, 1);
-    recentRadioServedIds.push(id);
+function shuffleTracks<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  if (recentRadioServedIds.length > 80) {
-    recentRadioServedIds.splice(0, recentRadioServedIds.length - 80);
+  return copy;
+}
+
+function rememberRadioTracks(tracks: Track[]) {
+  if (tracks.length === 0) return;
+  for (const t of tracks) {
+    const idIdx = recentRadioServedIds.indexOf(t.id);
+    if (idIdx !== -1) recentRadioServedIds.splice(idIdx, 1);
+    recentRadioServedIds.push(t.id);
+
+    const sig = trackSignature(t);
+    if (sig && sig !== '::') {
+      const sigIdx = recentRadioSigs.indexOf(sig);
+      if (sigIdx !== -1) recentRadioSigs.splice(sigIdx, 1);
+      recentRadioSigs.push(sig);
+    }
   }
+  if (recentRadioServedIds.length > MAX_RADIO_MEMORY) {
+    recentRadioServedIds.splice(0, recentRadioServedIds.length - MAX_RADIO_MEMORY);
+  }
+  if (recentRadioSigs.length > MAX_RADIO_MEMORY) {
+    recentRadioSigs.splice(0, recentRadioSigs.length - MAX_RADIO_MEMORY);
+  }
+  try {
+    localStorage.setItem(
+      RADIO_MEMORY_KEY,
+      JSON.stringify({ ids: recentRadioServedIds, sigs: recentRadioSigs })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function buildExclusionSets(
+  s: Pick<PlayerState, 'currentTrack' | 'queue' | 'sessionPlayed' | 'history'>,
+  extraTracks: Track[] = []
+) {
+  const allKnown: Track[] = [
+    ...(s.currentTrack ? [s.currentTrack] : []),
+    ...s.queue,
+    ...s.sessionPlayed,
+    ...s.history,
+    ...extraTracks,
+  ];
+  const excludeIds = new Set<string>([
+    ...allKnown.map((t) => t.id),
+    ...recentRadioServedIds,
+  ]);
+  const excludeSigs = new Set<string>([
+    ...allKnown.map((t) => trackSignature(t)).filter((sig) => sig !== '::'),
+    ...recentRadioSigs,
+  ]);
+  return { excludeIds, excludeSigs };
 }
 
 async function fetchRadioCandidates(
   seedId: string,
   excludeIds: Set<string>,
+  excludeSigs: Set<string>,
   fresh = false
 ): Promise<Track[]> {
   const params = new URLSearchParams();
   if (fresh) params.set('fresh', '1');
   if (excludeIds.size > 0) {
-    params.set('exclude', Array.from(excludeIds).slice(-60).join(','));
+    params.set('exclude', Array.from(excludeIds).slice(-200).join(','));
   }
   const qs = params.toString();
   const res = await fetch(`/api/radio/${encodeURIComponent(seedId)}${qs ? `?${qs}` : ''}`);
   if (!res.ok) return [];
   const data = (await res.json()) as { tracks?: Track[] };
-  return (data.tracks || [])
-    .filter((t) => isValidTrack(t) && !excludeIds.has(t.id))
-    .map((t) => ({ ...t, queueOrigin: 'auto' as const }));
+  const pickedSigs = new Set<string>(excludeSigs);
+  const out: Track[] = [];
+  for (const t of data.tracks || []) {
+    if (!isValidTrack(t) || excludeIds.has(t.id)) continue;
+    const sig = trackSignature(t);
+    if (sig !== '::' && pickedSigs.has(sig)) continue;
+    if (sig !== '::') pickedSigs.add(sig);
+    out.push({ ...t, queueOrigin: 'auto' as const });
+  }
+  return out;
 }
 
 function seedQueueInBackground(
   seedId: string,
-  exclude: Set<string>,
+  excludeIds: Set<string>,
+  excludeSigs: Set<string>,
   apSeq: number,
   set: (partial: Partial<PlayerState> | ((s: PlayerState) => Partial<PlayerState>)) => void,
   get: () => PlayerState
 ) {
-  fetchRadioCandidates(seedId, exclude, true)
+  fetchRadioCandidates(seedId, excludeIds, excludeSigs, true)
     .then((candidates) => {
-      if (apSeq !== autoplaySeq || !get().autoplay || candidates.length === 0) return;
+      if (apSeq !== autoplaySeq || candidates.length === 0) return;
+      let added: Track[] = [];
       set((s) => {
-        const existing = new Set<string>([
-          ...(s.currentTrack ? [s.currentTrack.id] : []),
-          ...s.queue.map((q) => q.id),
-        ]);
-        const fresh = candidates.filter((c) => !existing.has(c.id));
-        if (fresh.length === 0) return {};
-        rememberRadioServed(fresh.map((c) => c.id));
-        return { queue: [...s.queue, ...fresh] };
+        const known = buildExclusionSets(s);
+        const batch: Track[] = [];
+        const batchSigs = new Set<string>(known.excludeSigs);
+        for (const c of candidates) {
+          if (known.excludeIds.has(c.id)) continue;
+          const sig = trackSignature(c);
+          if (sig !== '::' && batchSigs.has(sig)) continue;
+          if (sig !== '::') batchSigs.add(sig);
+          batch.push(c);
+          if (batch.length >= AUTO_BATCH_SIZE) break;
+        }
+        if (batch.length === 0) return {};
+        added = batch;
+        return { queue: [...s.queue, ...batch] };
       });
+      if (added.length > 0) rememberRadioTracks(added);
     })
     .catch(() => {});
 }
@@ -784,6 +890,8 @@ async function hydrateExploreCategory(
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   currentTrack: restoredSession.currentTrack ?? null,
   queue: restoredSession.queue ?? [],
+  sessionPlayed: restoredSession.sessionPlayed ?? [],
+  queueLabel: restoredSession.queueLabel ?? null,
   history: loadHistory(),
   favorites: loadFavorites(),
   playEvents: loadPlayEvents(),
@@ -799,7 +907,6 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isMuted: false,
   repeatMode: 'off',
   shuffle: false,
-  autoplay: true,
 
   activeTab: 'browse',
   isQueueOpen: false,
@@ -809,6 +916,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   isReceiptOpen: false,
   isUpdateModalOpen: false,
   isWhatsNewOpen: false,
+  holidayMode: (() => {
+    try {
+      return localStorage.getItem('ohm_holiday_mode') !== 'false';
+    } catch {
+      return true;
+    }
+  })(),
   discordRpcEnabled: (() => {
     try {
       return localStorage.getItem('ohm_discord_rpc') !== 'false';
@@ -918,6 +1032,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
   setWhatsNewOpen: (open) => {
     set({ isWhatsNewOpen: open });
+  },
+  toggleHolidayMode: () => {
+    const next = !get().holidayMode;
+    try {
+      localStorage.setItem('ohm_holiday_mode', String(next));
+    } catch {
+      /* storage unavailable */
+    }
+    set({ holidayMode: next });
   },
   setDiscordRpcEnabled: (enabled) => {
     try {
@@ -1345,12 +1468,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     }
   },
 
-  playTrack: (track, newQueue) => {
+  playTrack: (track, newQueue, contextLabel) => {
     audioEngine.ensureGraph();
     radioSeq++;
     playSessionSeq++;
     const apSeq = ++autoplaySeq;
-    const { currentTrack, history, queue, autoplay } = get();
+    const { currentTrack, history, queue, shuffle } = get();
     const updatedHistory = currentTrack
       ? [currentTrack, ...history.filter((t) => t.id !== currentTrack.id)].slice(0, 30)
       : history;
@@ -1358,16 +1481,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const pinnedTracks = queue.filter(
       (t) => t.queueOrigin === 'pinned' && t.id !== track.id
     );
-    const nextQueue: Track[] =
+    const contextTracksRaw =
       newQueue !== undefined
-        ? [
-            ...pinnedTracks,
-            ...newQueue
-              .filter((t) => t.id !== track.id && !pinnedTracks.some((p) => p.id === t.id))
-              .map((t) => ({ ...t, queueOrigin: 'context' as const })),
-          ]
-        : pinnedTracks;
+        ? newQueue
+            .filter((t) => t.id !== track.id && !pinnedTracks.some((p) => p.id === t.id))
+            .map((t) => ({ ...t, queueOrigin: 'context' as const }))
+        : [];
+    const contextTracks =
+      shuffle && contextTracksRaw.length > 1
+        ? shuffleTracks(contextTracksRaw)
+        : contextTracksRaw;
+    const nextQueue: Track[] = [...pinnedTracks, ...contextTracks];
+    const resolvedLabel =
+      contextLabel ||
+      (contextTracks.length > 0 ? track.album || 'Up next' : `${track.title} radio`);
 
+    rememberRadioTracks([track]);
     set({
       currentTrack: track,
       isPlaying: true,
@@ -1375,20 +1504,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: track.duration || 0,
       history: updatedHistory,
+      sessionPlayed: [],
+      queueLabel: resolvedLabel,
       queue: nextQueue,
     });
 
-    // Silently seed Infinity Queue Up Next when playing a single song (or short context)
-    if (autoplay && nextQueue.length <= INFINITY_LOW_WATER) {
+    // Silently seed Up Next recommendations whenever a song starts with a short queue
+    if (nextQueue.length <= INFINITY_LOW_WATER) {
       const seed = nextQueue[nextQueue.length - 1] ?? track;
-      rememberRadioServed([track.id]);
-      const exclude = new Set<string>([
-        track.id,
-        ...nextQueue.map((t) => t.id),
-        ...updatedHistory.map((t) => t.id),
-        ...recentRadioServedIds,
-      ]);
-      seedQueueInBackground(seed.id, exclude, apSeq, set, get);
+      const { excludeIds, excludeSigs } = buildExclusionSets(get(), [track]);
+      seedQueueInBackground(seed.id, excludeIds, excludeSigs, apSeq, set, get);
     }
 
     get().fetchTasteRecommendations();
@@ -1403,6 +1528,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       ? [currentTrack, ...history.filter((t) => t.id !== currentTrack.id)].slice(0, 30)
       : history;
 
+    rememberRadioTracks([track]);
     set({
       currentTrack: track,
       isPlaying: true,
@@ -1410,6 +1536,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: track.duration || 0,
       history: updatedHistory,
+      sessionPlayed: [],
+      queueLabel: `${track.title} radio`,
       queue: [],
       isQueueOpen: true,
     });
@@ -1418,21 +1546,85 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const prevRolls = radioRollCountBySeed.get(track.id) ?? 0;
       radioRollCountBySeed.set(track.id, prevRolls + 1);
 
-      const exclude = new Set<string>([
+      const { excludeIds, excludeSigs } = buildExclusionSets(
+        {
+          currentTrack: track,
+          queue: [],
+          sessionPlayed: [],
+          history: updatedHistory,
+        },
+        [track]
+      );
+      const candidates = await fetchRadioCandidates(
         track.id,
-        ...recentRadioServedIds.slice(-24),
-        ...updatedHistory.slice(0, 8).map((t) => t.id),
-      ]);
-      const candidates = await fetchRadioCandidates(track.id, exclude, prevRolls > 0 || recentRadioServedIds.length > 0);
+        excludeIds,
+        excludeSigs,
+        prevRolls > 0 || recentRadioServedIds.length > 0
+      );
       if (seq !== radioSeq) return;
-      rememberRadioServed(candidates.slice(0, 12).map((c) => c.id));
+      const batch = candidates.slice(0, 18);
+      rememberRadioTracks(batch);
       set({
-        queue: candidates,
+        queue: batch,
         tasteTracks: candidates.slice(0, 16),
       });
     } catch (err) {
       console.warn('Failed to start radio:', err);
     }
+  },
+
+  jumpToQueueItem: (zone, index) => {
+    const { currentTrack, queue, sessionPlayed, history } = get();
+    if (zone === 'current') {
+      if (currentTrack) {
+        set((state) => ({ currentTime: 0, seekNonce: state.seekNonce + 1, isPlaying: true }));
+      }
+      return;
+    }
+
+    const timeline: Track[] = [
+      ...sessionPlayed,
+      ...(currentTrack ? [currentTrack] : []),
+      ...queue,
+    ];
+    const currentOffset = sessionPlayed.length;
+    const targetIdx =
+      zone === 'played'
+        ? index
+        : currentOffset + (currentTrack ? 1 : 0) + index;
+
+    if (targetIdx < 0 || targetIdx >= timeline.length) return;
+    const targetTrack = timeline[targetIdx];
+    const nextPlayed = timeline.slice(0, targetIdx).slice(-25);
+    const nextQueue = timeline.slice(targetIdx + 1);
+    const updatedHistory = currentTrack
+      ? [currentTrack, ...history.filter((t) => t.id !== currentTrack.id)].slice(0, 30)
+      : history;
+
+    audioEngine.ensureGraph();
+    radioSeq++;
+    playSessionSeq++;
+    const apSeq = ++autoplaySeq;
+    rememberRadioTracks([targetTrack]);
+
+    set({
+      currentTrack: targetTrack,
+      sessionPlayed: nextPlayed,
+      queue: nextQueue,
+      history: updatedHistory,
+      currentTime: 0,
+      duration: targetTrack.duration || 0,
+      isPlaying: true,
+      isLoadingStream: true,
+    });
+
+    if (nextQueue.length <= INFINITY_LOW_WATER) {
+      const tailSeed = nextQueue[nextQueue.length - 1] ?? targetTrack;
+      const { excludeIds, excludeSigs } = buildExclusionSets(get());
+      seedQueueInBackground(tailSeed.id, excludeIds, excludeSigs, apSeq, set, get);
+    }
+
+    get().fetchTasteRecommendations();
   },
 
   togglePlay: () => {
@@ -1451,7 +1643,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   setIsLoadingStream: (loading) => set({ isLoadingStream: loading }),
 
   nextTrack: () => {
-    const { queue, currentTrack, repeatMode, shuffle, history, autoplay } = get();
+    const { queue, currentTrack, repeatMode, history, sessionPlayed } = get();
     const apSeq = ++autoplaySeq;
 
     if (repeatMode === 'one' && currentTrack) {
@@ -1461,40 +1653,51 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (queue.length === 0) {
       if (repeatMode === 'all') {
-        const cycle = [
-          ...history.slice().reverse(),
-          ...(currentTrack ? [currentTrack] : []),
-        ];
-        if (cycle.length === 1 && currentTrack) {
+        const cycleSource =
+          sessionPlayed.length > 0
+            ? [...sessionPlayed, ...(currentTrack ? [currentTrack] : [])]
+            : [...history.slice().reverse(), ...(currentTrack ? [currentTrack] : [])];
+        if (cycleSource.length === 1 && currentTrack) {
           set((state) => ({ currentTime: 0, seekNonce: state.seekNonce + 1, isPlaying: true }));
           return;
         }
-        if (cycle.length > 1) {
+        if (cycleSource.length > 1) {
           set({
-            currentTrack: cycle[0],
-            queue: cycle.slice(1),
-            history: [],
+            currentTrack: cycleSource[0],
+            queue: cycleSource.slice(1),
+            sessionPlayed: [],
             currentTime: 0,
-            duration: cycle[0].duration || 0,
+            duration: cycleSource[0].duration || 0,
             isPlaying: true,
             isLoadingStream: true,
           });
           return;
         }
       }
-      if (autoplay && currentTrack) {
-        rememberRadioServed([currentTrack.id]);
-        const exclude = new Set<string>([
-          currentTrack.id,
-          ...history.map((t) => t.id),
-          ...recentRadioServedIds,
-        ]);
-        fetchRadioCandidates(currentTrack.id, exclude, true)
+      if (currentTrack) {
+        rememberRadioTracks([currentTrack]);
+        const { excludeIds, excludeSigs } = buildExclusionSets(get());
+        fetchRadioCandidates(currentTrack.id, excludeIds, excludeSigs, true)
           .then((candidates) => {
             if (apSeq !== autoplaySeq) return;
             if (candidates.length > 0) {
-              rememberRadioServed(candidates.map((c) => c.id));
-              get().playTrack(candidates[0], candidates.slice(1));
+              const batch = candidates.slice(0, AUTO_BATCH_SIZE);
+              rememberRadioTracks(batch);
+              const next = batch[0];
+              const updatedHistory = [
+                currentTrack,
+                ...get().history.filter((t) => t.id !== currentTrack.id),
+              ].slice(0, 30);
+              set((s) => ({
+                currentTrack: next,
+                queue: batch.slice(1),
+                sessionPlayed: [...s.sessionPlayed, currentTrack].slice(-25),
+                history: updatedHistory,
+                currentTime: 0,
+                duration: next.duration || 0,
+                isPlaying: true,
+                isLoadingStream: true,
+              }));
             } else {
               set({ isPlaying: false });
             }
@@ -1508,20 +1711,21 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       return;
     }
 
-    let nextIndex = 0;
-    if (shuffle && queue.length > 1) {
-      nextIndex = Math.floor(Math.random() * queue.length);
-    }
-
-    const next = queue[nextIndex];
-    const remainingQueue = queue.filter((_, idx) => idx !== nextIndex);
+    // Honest queue playback: queue[0] is always what plays next (Shuffle visibly reorders queue)
+    const next = queue[0];
+    const remainingQueue = queue.slice(1);
     const updatedHistory = currentTrack
       ? [currentTrack, ...history.filter((t) => t.id !== currentTrack.id)].slice(0, 30)
       : history;
+    const updatedSessionPlayed = currentTrack
+      ? [...sessionPlayed.filter((t) => t.id !== currentTrack.id), currentTrack].slice(-25)
+      : sessionPlayed;
 
+    rememberRadioTracks([next]);
     set({
       currentTrack: next,
       queue: remainingQueue,
+      sessionPlayed: updatedSessionPlayed,
       history: updatedHistory,
       currentTime: 0,
       duration: next.duration || 0,
@@ -1529,34 +1733,47 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isLoadingStream: true,
     });
 
-    // Proactive rolling Infinity Queue refill before queue hits empty
-    if (autoplay && repeatMode === 'off' && remainingQueue.length <= INFINITY_LOW_WATER) {
+    // Proactive rolling Up Next refill before queue runs dry
+    if (repeatMode === 'off' && remainingQueue.length <= INFINITY_LOW_WATER) {
       const tailSeed = remainingQueue[remainingQueue.length - 1] ?? next;
-      rememberRadioServed([next.id]);
-      const exclude = new Set<string>([
-        next.id,
-        ...remainingQueue.map((q) => q.id),
-        ...updatedHistory.map((h) => h.id),
-        ...recentRadioServedIds,
-      ]);
-      seedQueueInBackground(tailSeed.id, exclude, apSeq, set, get);
+      const { excludeIds, excludeSigs } = buildExclusionSets(get());
+      seedQueueInBackground(tailSeed.id, excludeIds, excludeSigs, apSeq, set, get);
     }
 
     get().fetchTasteRecommendations();
   },
 
   prevTrack: () => {
-    const { currentTime, history, currentTrack, queue } = get();
+    const { currentTime, history, sessionPlayed, currentTrack, queue } = get();
 
-    const updated = [...queue];
-    if (currentTime > 4 || history.length === 0) {
+    if (currentTime > 4 || (sessionPlayed.length === 0 && history.length === 0)) {
       set((state) => ({ currentTime: 0, seekNonce: state.seekNonce + 1 }));
+      return;
+    }
+
+    if (sessionPlayed.length > 0) {
+      const prev = sessionPlayed[sessionPlayed.length - 1];
+      const nextSessionPlayed = sessionPlayed.slice(0, -1);
+      const updatedQueue = currentTrack
+        ? [currentTrack, ...queue.filter((t) => t.id !== currentTrack.id)]
+        : queue;
+      set({
+        currentTrack: prev,
+        sessionPlayed: nextSessionPlayed,
+        queue: updatedQueue,
+        currentTime: 0,
+        duration: prev.duration || 0,
+        isPlaying: true,
+        isLoadingStream: true,
+      });
       return;
     }
 
     const prev = history[0];
     const remainingHistory = history.slice(1);
-    const updatedQueue = currentTrack ? [currentTrack, ...updated] : updated;
+    const updatedQueue = currentTrack
+      ? [currentTrack, ...queue.filter((t) => t.id !== currentTrack.id)]
+      : queue;
 
     set({
       currentTrack: prev,
@@ -1617,28 +1834,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   toggleShuffle: () => {
-    set((state) => ({ shuffle: !state.shuffle }));
-  },
-
-  toggleAutoplay: () => {
-    const turningOn = !get().autoplay;
-    const apSeq = ++autoplaySeq;
-    set((state) => ({
-      autoplay: turningOn,
-      queue: turningOn ? state.queue : state.queue.filter((t) => t.queueOrigin !== 'auto'),
-    }));
-    if (turningOn) {
-      const { currentTrack, queue, history } = get();
-      if (currentTrack && queue.length <= INFINITY_LOW_WATER) {
-        const seed = queue[queue.length - 1] ?? currentTrack;
-        const exclude = new Set<string>([
-          currentTrack.id,
-          ...queue.map((q) => q.id),
-          ...history.slice(0, 15).map((h) => h.id),
-        ]);
-        seedQueueInBackground(seed.id, exclude, apSeq, set, get);
+    set((state) => {
+      const nextShuffle = !state.shuffle;
+      if (!nextShuffle || state.queue.length < 2) {
+        return { shuffle: nextShuffle };
       }
-    }
+      const pinned = state.queue.filter((t) => t.queueOrigin === 'pinned');
+      const context = shuffleTracks(state.queue.filter((t) => t.queueOrigin === 'context'));
+      const auto = shuffleTracks(state.queue.filter((t) => t.queueOrigin !== 'pinned' && t.queueOrigin !== 'context'));
+      return {
+        shuffle: true,
+        queue: [...pinned, ...context, ...auto],
+      };
+    });
   },
 
   addToQueue: (track) => {
@@ -1951,6 +2159,8 @@ usePlayerStore.subscribe((s, prev) => {
   if (
     s.currentTrack !== prev.currentTrack ||
     s.queue !== prev.queue ||
+    s.sessionPlayed !== prev.sessionPlayed ||
+    s.queueLabel !== prev.queueLabel ||
     (s.currentTrack && bucket !== lastSavedSessionBucket)
   ) {
     lastSavedSessionBucket = bucket;
@@ -1960,6 +2170,8 @@ usePlayerStore.subscribe((s, prev) => {
         JSON.stringify({
           currentTrack: s.currentTrack,
           queue: s.queue,
+          sessionPlayed: s.sessionPlayed,
+          queueLabel: s.queueLabel,
           currentTime: s.currentTime,
         })
       );
@@ -1973,7 +2185,6 @@ usePlayerStore.subscribe((s, prev) => {
     s.isMuted === prev.isMuted &&
     s.repeatMode === prev.repeatMode &&
     s.shuffle === prev.shuffle &&
-    s.autoplay === prev.autoplay &&
     s.crossfadeSeconds === prev.crossfadeSeconds &&
     s.eqPreset === prev.eqPreset &&
     s.eqBands === prev.eqBands &&
@@ -1987,7 +2198,6 @@ usePlayerStore.subscribe((s, prev) => {
       isMuted: s.isMuted,
       repeatMode: s.repeatMode,
       shuffle: s.shuffle,
-      autoplay: s.autoplay,
       crossfadeSeconds: s.crossfadeSeconds,
       eqPreset: s.eqPreset,
       eqBands: s.eqBands,

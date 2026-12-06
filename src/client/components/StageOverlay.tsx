@@ -41,6 +41,7 @@ export const StageOverlay: React.FC = () => {
     crossfadeSeconds,
     sleepMode,
     sleepEndsAt,
+    holidayMode,
   } = usePlayerStore(
     useShallow((s) => ({
       isStageOpen: s.isStageOpen,
@@ -59,6 +60,7 @@ export const StageOverlay: React.FC = () => {
       crossfadeSeconds: s.crossfadeSeconds,
       sleepMode: s.sleepMode,
       sleepEndsAt: s.sleepEndsAt,
+      holidayMode: s.holidayMode,
     }))
   );
 
@@ -157,7 +159,11 @@ export const StageOverlay: React.FC = () => {
             </div>
           )}
 
-          <EmberDriftCanvas active={isStageOpen} isPlaying={isPlaying} />
+          <EmberDriftCanvas
+            active={isStageOpen}
+            isPlaying={isPlaying}
+            mode={holidayMode ? 'snow' : 'ember'}
+          />
 
           {/* Minimal header bar */}
           <header className="relative z-10 h-14 px-6 sm:px-10 border-b border-line flex items-center justify-between gap-4 shrink-0">

@@ -27,6 +27,26 @@ export function cleanTrackTitle(title: string): string {
   return cleaned || title;
 }
 
+const SIGNATURE_STRIP_RE =
+  /\s*(?:\((?:official[^)]*|lyric[^)]*|audio[^)]*|visualizer[^)]*|explicit|clean|remaster(?:ed)?[^)]*|mono|stereo|feat\.?[^)]*|ft\.?[^)]*)\)|\[(?:official[^[\]]*|lyric[^[\]]*|audio[^[\]]*|explicit|clean|remaster(?:ed)?[^[\]]*)\])+/gi;
+
+/**
+ * Normalized "title::primaryArtist" key used to catch duplicate YouTube uploads
+ * (same song under different videoIds like Official Video vs Audio Track).
+ */
+export function trackSignature(track: Pick<Track, 'title' | 'artist'>): string {
+  const normTitle = cleanTrackTitle(track.title)
+    .replace(SIGNATURE_STRIP_RE, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  const normArtist = primaryArtist(track.artist)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return `${normTitle}::${normArtist}`;
+}
+
 const dedupe = (tracks: Track[]): Track[] => {
   const seen = new Set<string>();
   return tracks.filter((t) => {

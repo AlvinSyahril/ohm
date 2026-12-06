@@ -12,6 +12,7 @@ export interface SliderProps {
   /** Optional sampler polled inside requestAnimationFrame for 60fps compositor updates without React re-renders. */
   getLiveValue?: () => number | null;
   liveActive?: boolean;
+  winterSnow?: boolean;
   onScrub?: (v: number | null) => void;
   onCommit: (v: number) => void;
   className?: string;
@@ -31,6 +32,7 @@ export const Slider: React.FC<SliderProps> = ({
   formatTooltip,
   getLiveValue,
   liveActive = false,
+  winterSnow = false,
   onScrub,
   onCommit,
   className = '',
@@ -257,8 +259,12 @@ export const Slider: React.FC<SliderProps> = ({
         className={`relative w-full overflow-visible transition-[height,background-color] duration-150 ${
           variant === 'rail'
             ? thumbActive
-              ? 'h-[5px] bg-white/15'
-              : 'h-[3px] bg-white/[0.12]'
+              ? winterSnow
+                ? 'h-[5px] bg-white/20'
+                : 'h-[5px] bg-white/15'
+              : winterSnow
+                ? 'h-[3px] bg-white/[0.16]'
+                : 'h-[3px] bg-white/[0.12]'
             : 'h-1 rounded-full bg-white/25'
         }`}
       >
@@ -282,10 +288,19 @@ export const Slider: React.FC<SliderProps> = ({
           ref={fillRef}
           className={`absolute inset-0 origin-left pointer-events-none will-change-transform ${
             variant === 'rail'
-              ? 'bg-accent'
+              ? winterSnow
+                ? 'overflow-hidden bg-gradient-to-r from-[#d6ebff] via-[#f3f9ff] to-white shadow-[0_0_10px_rgba(224,242,254,0.55)]'
+                : 'bg-accent'
               : 'rounded-full bg-ink group-hover:bg-accent group-focus-visible:bg-accent transition-colors'
           }`}
-        />
+        >
+          {winterSnow && variant === 'rail' && (
+            <span
+              aria-hidden
+              className={`block w-full h-full ${liveActive ? 'winter-playbar-shimmer' : 'opacity-60'}`}
+            />
+          )}
+        </div>
 
         <div
           ref={thumbWrapRef}
@@ -294,11 +309,15 @@ export const Slider: React.FC<SliderProps> = ({
           <motion.div
             initial={false}
             animate={{
-              scale: thumbActive ? (isDragging ? 1.15 : 1) : 0,
-              opacity: thumbActive ? 1 : 0,
+              scale: thumbActive ? (isDragging ? 1.15 : 1) : winterSnow && variant === 'rail' ? 0.58 : 0,
+              opacity: thumbActive || (winterSnow && variant === 'rail') ? 1 : 0,
             }}
             transition={SPRING}
-            className={`-translate-x-1/2 -translate-y-1/2 rounded-full bg-accent shadow-[0_0_8px_rgba(46,184,114,0.45)] ring-2 ring-black/60 ${
+            className={`-translate-x-1/2 -translate-y-1/2 rounded-full ${
+              winterSnow && variant === 'rail'
+                ? 'bg-white shadow-[0_0_10px_rgba(255,255,255,0.92)] ring-2 ring-[#bae6fd]/60'
+                : 'bg-accent shadow-[0_0_8px_rgba(46,184,114,0.45)] ring-2 ring-black/60'
+            } ${
               variant === 'rail' ? 'w-3.5 h-3.5' : 'w-3 h-3'
             }`}
           />

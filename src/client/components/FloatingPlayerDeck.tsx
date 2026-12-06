@@ -32,6 +32,7 @@ import { StreamMeta, usePlayerStore } from '../store/usePlayerStore';
 import { toast } from '../store/useToastStore';
 import { primaryArtist } from '../utils/catalog';
 import { ArtistLinks } from './ArtistLinks';
+import { PlayerBarFrostOverlay } from './HolidayDecorations';
 import { TrackArtwork, formatDuration } from './TrackCard';
 import { HeartButton } from './HeartButton';
 import { Slider } from './Slider';
@@ -532,7 +533,6 @@ export const FloatingPlayerDeck: React.FC = () => {
     isMuted,
     shuffle,
     repeatMode,
-    autoplay,
     crossfadeSeconds,
     eqPreset,
     eqBands,
@@ -542,6 +542,7 @@ export const FloatingPlayerDeck: React.FC = () => {
     queue,
     isQueueOpen,
     isStageOpen,
+    holidayMode,
     setQueueOpen,
     setStageOpen,
     setStreamMeta,
@@ -1023,7 +1024,6 @@ export const FloatingPlayerDeck: React.FC = () => {
       if (
         crossfadeSeconds > 0 &&
         repeatMode !== 'one' &&
-        (queue.length > 0 || autoplay) &&
         dur > crossfadeSeconds + 6 &&
         dur - audio.currentTime <= crossfadeSeconds &&
         currentTrack &&
@@ -1103,6 +1103,8 @@ export const FloatingPlayerDeck: React.FC = () => {
       aria-label="Player"
       className="relative z-[45] h-[76px] shrink-0 bg-base px-4 sm:px-6 grid grid-cols-[minmax(0,1fr)_auto_auto] md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 sm:gap-6"
     >
+      {holidayMode && <PlayerBarFrostOverlay />}
+
       <div className="absolute -top-2 inset-x-0 z-20">
         <Slider
           variant="rail"
@@ -1112,6 +1114,7 @@ export const FloatingPlayerDeck: React.FC = () => {
           buffered={bufferedRatio}
           getLiveValue={getLiveProgress}
           liveActive={isPlaying && !isLoadingStream && scrubRatio === null && duration > 0}
+          winterSnow={holidayMode}
           valueText={`${formatDuration(shownTime)} of ${formatDuration(duration)}`}
           formatTooltip={(r) => formatDuration(r * duration)}
           onScrub={setScrubRatio}
@@ -1123,7 +1126,7 @@ export const FloatingPlayerDeck: React.FC = () => {
       <audio ref={deckBRef} preload="auto" {...bindDeckProps('b')} />
 
       {/* Now playing */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="relative z-10 flex items-center gap-3 min-w-0">
         <AnimatePresence mode="wait" initial={false}>
           {currentTrack ? (
             <motion.div
@@ -1213,7 +1216,7 @@ export const FloatingPlayerDeck: React.FC = () => {
       </div>
 
       {/* Transport */}
-      <div className="flex items-center justify-center gap-1.5 sm:gap-3">
+      <div className="relative z-10 flex items-center justify-center gap-1.5 sm:gap-3">
         <motion.button
           whileTap={{ scale: 0.9 }}
           transition={SPRING}
@@ -1309,7 +1312,7 @@ export const FloatingPlayerDeck: React.FC = () => {
       </div>
 
       {/* Timecode, Lyrics, Sound Settings, Queue and Volume */}
-      <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+      <div className="relative z-10 flex items-center justify-end gap-1.5 sm:gap-2">
         <span className="hidden lg:inline text-xs text-ink-3 tabular-nums mr-1">
           {formatDuration(shownTime)} <span className="text-ink-3/60">/</span> {formatDuration(duration)}
         </span>

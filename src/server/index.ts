@@ -161,13 +161,13 @@ app.get('/api/radio/:videoId', async (req: Request, res: Response) => {
   }
   try {
     const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
-    const rawExclude = queryString(req.query.exclude, 800);
+    const rawExclude = queryString(req.query.exclude, 3200);
     const excludeIds = new Set<string>(
       rawExclude
         .split(',')
         .map((id) => id.trim())
         .filter((id) => VIDEO_ID_RE.test(id))
-        .slice(0, 60)
+        .slice(0, 200)
     );
     const tracks = await getRadioTracks(videoId, { fresh, excludeIds });
     res.json({ seedVideoId: videoId, count: tracks.length, tracks });

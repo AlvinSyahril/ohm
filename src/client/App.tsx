@@ -1,10 +1,13 @@
 import React, { Suspense, lazy } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { usePlayerStore } from './store/usePlayerStore';
 import { Sidebar, MobileNav } from './components/Sidebar';
 import { MainCanvas } from './components/MainCanvas';
 import { FloatingPlayerDeck } from './components/FloatingPlayerDeck';
 import { QueueDrawer } from './components/QueueDrawer';
 import { DesktopBridge } from './components/DesktopBridge';
 import { ElectronTitleBar } from './components/ElectronTitleBar';
+import { WinterSnowCanvas } from './components/HolidayDecorations';
 import { Toaster } from './components/Toaster';
 
 const StageOverlay = lazy(() =>
@@ -29,6 +32,13 @@ const WhatsNewModal = lazy(() =>
 );
 
 export const App: React.FC = () => {
+  const { holidayMode, isStageOpen } = usePlayerStore(
+    useShallow((s) => ({
+      holidayMode: s.holidayMode,
+      isStageOpen: s.isStageOpen,
+    }))
+  );
+
   return (
     <div className="h-screen w-screen flex flex-col bg-base text-ink overflow-hidden select-none">
       <DesktopBridge />
@@ -48,6 +58,7 @@ export const App: React.FC = () => {
         <WhatsNewModal />
       </Suspense>
       <FloatingPlayerDeck />
+      <WinterSnowCanvas active={holidayMode && !isStageOpen} />
       <Toaster />
     </div>
   );

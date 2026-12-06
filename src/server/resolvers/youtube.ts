@@ -701,6 +701,43 @@ function shuffleInPlace<T>(items: T[]): T[] {
   return items;
 }
 
+const SERVER_SIG_NOISE_RE =
+  /\s*(?:\((?:official[^)]*|lyric[^)]*|audio[^)]*|visualizer[^)]*|explicit|clean|remaster(?:ed)?[^)]*|mono|stereo|feat\.?[^)]*|ft\.?[^)]*)\)|\[(?:official[^[\]]*|lyric[^[\]]*|audio[^[\]]*|explicit|clean|remaster(?:ed)?[^[\]]*)\]|\|\s*official\s+(?:music\s+|lyric\s+)?video.*)+/gi;
+
+function normalizePrimaryArtist(artist: string): string {
+  return artist
+    .split(/,|&|\b(?:feat\.?|ft\.?)\b/i)[0]
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function trackSignature(track: { title: string; artist: string }): string {
+  const title = track.title
+    .replace(SERVER_SIG_NOISE_RE, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return `${title}::${normalizePrimaryArtist(track.artist)}`;
+}
+
+/** Space out identical primary artists so back-to-back tracks don't clump. */
+function spreadArtists(tracks: TrackMetadata[]): TrackMetadata[] {
+  if (tracks.length < 3) return tracks;
+  const remaining = [...tracks];
+  const out: TrackMetadata[] = [];
+  let lastArtist = '';
+
+  while (remaining.length > 0) {
+    const pickIdx = remaining.findIndex((t) => normalizePrimaryArtist(t.artist) !== lastArtist);
+    const idx = pickIdx !== -1 ? pickIdx : 0;
+    const [picked] = remaining.splice(idx, 1);
+    out.push(picked);
+    lastArtist = normalizePrimaryArtist(picked.artist);
+  }
+  return out;
+}
+
 function appendPanelItems(contents: any[], seen: Set<string>, out: TrackMetadata[]): void {
   for (const item of contents || []) {
     const vId = item?.video_id || item?.endpoint?.payload?.videoId;
@@ -741,13 +778,15 @@ async function getRawRadioPool(videoId: string): Promise<TrackMetadata[]> {
   const seen = new Set<string>();
   appendPanelItems(upNext?.contents || [], seen, tracks);
 
-  // Pull one continuation page so the radio pool has ~40-60+ candidates like YT Music Automix
-  if (upNext?.has_continuation && typeof upNext.getContinuation === 'function') {
+  // Pull up to 2 continuation pages so each radio seed yields a deep ~55-75 song YT Music Automix pool
+  let cursor = upNext;
+  for (let page = 0; page < 2; page++) {
+    if (!cursor?.has_continuation || typeof cursor.getContinuation !== 'function') break;
     try {
-      const page2 = await upNext.getContinuation();
-      appendPanelItems(page2?.contents || [], seen, tracks);
+      cursor = await cursor.getContinuation();
+      appendPanelItems(cursor?.contents || [], seen, tracks);
     } catch {
-      // Continuation is best-effort
+      break;
     }
   }
 
@@ -764,8 +803,8 @@ export interface RadioOptions {
 
 /**
  * Smart Radio & Up Next Engine from YouTube Music recommendation model.
- * Uses YT Music Automix + continuation pool + tiered weighted shuffle + optional 2-hop pivot
- * so repeated "Go to song radio" clicks stay on-vibe while exploring fresh tracks.
+ * Uses YT Music Automix + deep continuation pool + normalized title/artist dedupe
+ * + multi-hop exploration pivots so long sessions avoid repeating the same hits.
  */
 export async function getRadioTracks(
   videoId: string,
@@ -775,43 +814,53 @@ export async function getRadioTracks(
   if (basePool.length === 0) return [];
 
   const exclude = options.excludeIds ?? new Set<string>();
-  const combined: TrackMetadata[] = [...basePool];
-  const seen = new Set<string>(basePool.map((t) => t.id));
+  const combined: TrackMetadata[] = [];
+  const seenIds = new Set<string>([videoId]);
+  const seenSigs = new Set<string>();
 
-  // On repeat rolls / fresh exploration, blend in a 2-hop neighbor radio from a random mid-pool track
+  const seedMeta = basePool.find((t) => t.id === videoId);
+  if (seedMeta) seenSigs.add(trackSignature(seedMeta));
+
+  const pushUnique = (items: TrackMetadata[]) => {
+    for (const t of items) {
+      if (seenIds.has(t.id)) continue;
+      const sig = trackSignature(t);
+      if (seenSigs.has(sig)) continue;
+      seenIds.add(t.id);
+      seenSigs.add(sig);
+      combined.push(t);
+    }
+  };
+
+  pushUnique(basePool);
+
+  // Multi-hop pivots on fresh exploration so Up Next branches out organically instead of looping
   if (options.fresh && basePool.length >= 6) {
-    const pivotWindow = basePool.slice(2, Math.min(14, basePool.length));
-    const pivotCandidates = pivotWindow.filter((t) => !exclude.has(t.id));
-    const pickFrom = pivotCandidates.length > 0 ? pivotCandidates : pivotWindow;
-    const pivot = pickFrom[Math.floor(Math.random() * pickFrom.length)];
-    if (pivot) {
-      try {
-        const hopPool = await getRawRadioPool(pivot.id);
-        for (const t of hopPool) {
-          if (!seen.has(t.id)) {
-            seen.add(t.id);
-            combined.push(t);
-          }
-        }
-      } catch {
-        // Fallback cleanly to basePool
-      }
+    const pivotPool = basePool.slice(3, Math.min(28, basePool.length));
+    const unplayedPivots = shuffleInPlace(pivotPool.filter((t) => !exclude.has(t.id)));
+    const fallbackPivots = shuffleInPlace(pivotPool.filter((t) => exclude.has(t.id)));
+    const pivots = [...unplayedPivots, ...fallbackPivots].slice(0, 2);
+
+    const hopResults = await Promise.all(
+      pivots.map((pivot) => getRawRadioPool(pivot.id).catch(() => [] as TrackMetadata[]))
+    );
+    for (const hopPool of hopResults) {
+      pushUnique(hopPool);
     }
   }
 
-  // Separate unplayed/fresh candidates from recently heard ones (keep excluded as fallback tail)
-  const freshPool = combined.filter((t) => !exclude.has(t.id) && t.id !== videoId);
-  const deferredPool = combined.filter((t) => exclude.has(t.id) && t.id !== videoId);
-  const activePool = freshPool.length >= 10 ? freshPool : [...freshPool, ...deferredPool];
+  // Strictly prefer unplayed/fresh candidates; only fall back to excluded ones if completely exhausted
+  const freshPool = combined.filter((t) => !exclude.has(t.id));
+  const activePool = freshPool.length > 0 ? freshPool : combined;
 
-  // Tiered YT Music mix: 2 random strong anchors from top 6, then shuffled mid & deep discovery
+  // Tiered YT Music mix: strong top anchors, shuffled mid-tier, and deeper discovery cuts
   const topAnchors = shuffleInPlace(activePool.slice(0, Math.min(6, activePool.length)));
   const lead = topAnchors.slice(0, 2);
   const remainingTop = topAnchors.slice(2);
-  const midTier = shuffleInPlace([...remainingTop, ...activePool.slice(6, 24)]);
-  const deepTier = shuffleInPlace(activePool.slice(24));
+  const midTier = shuffleInPlace([...remainingTop, ...activePool.slice(6, 26)]);
+  const deepTier = shuffleInPlace(activePool.slice(26));
 
-  return [...lead, ...midTier, ...deepTier];
+  return spreadArtists([...lead, ...midTier, ...deepTier]);
 }
 
 /**

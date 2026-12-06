@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { BrowseView } from './views/BrowseView';
 import { SearchBox } from './SearchBox';
+import { SantaSleighGlide } from './HolidayDecorations';
 import { pageVariants } from '../utils/motion';
 
 const SearchView = lazy(() =>
@@ -60,6 +61,7 @@ export const MainCanvas: React.FC = () => {
     goBack,
     goForward,
     setShortcutsOpen,
+    holidayMode,
   } = usePlayerStore(
     useShallow((s) => ({
       activeTab: s.activeTab,
@@ -74,6 +76,7 @@ export const MainCanvas: React.FC = () => {
       goBack: s.goBack,
       goForward: s.goForward,
       setShortcutsOpen: s.setShortcutsOpen,
+      holidayMode: s.holidayMode,
     }))
   );
 
@@ -134,6 +137,7 @@ export const MainCanvas: React.FC = () => {
             </button>
           </div>
           <SearchBox />
+          {holidayMode && <SantaSleighGlide />}
         </div>
 
         <button

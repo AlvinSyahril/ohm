@@ -11,6 +11,7 @@ import {
   Plus,
   ListMusic,
   Info,
+  Snowflake,
 } from 'lucide-react';
 import { APP_VERSION } from '../lib/desktop';
 import { useShallow } from 'zustand/react/shallow';
@@ -65,6 +66,8 @@ export const Sidebar: React.FC = () => {
     activePlaylistId,
     setAboutOpen,
     setReceiptOpen,
+    holidayMode,
+    toggleHolidayMode,
     desktopVersion,
     updateStatus,
   } = usePlayerStore(
@@ -79,6 +82,8 @@ export const Sidebar: React.FC = () => {
       activePlaylistId: s.activePlaylistId,
       setAboutOpen: s.setAboutOpen,
       setReceiptOpen: s.setReceiptOpen,
+      holidayMode: s.holidayMode,
+      toggleHolidayMode: s.toggleHolidayMode,
       desktopVersion: s.desktopVersion,
       updateStatus: s.updateStatus,
     }))
@@ -268,6 +273,30 @@ export const Sidebar: React.FC = () => {
         </button>
         <button
           type="button"
+          onClick={toggleHolidayMode}
+          aria-label={`Winter theme: ${holidayMode ? 'ON' : 'OFF'}`}
+          aria-pressed={holidayMode}
+          title={`Winter theme (${holidayMode ? 'ON' : 'OFF'})`}
+          className="relative w-full h-10 lg:px-3 rounded-md flex items-center justify-center lg:justify-start gap-4 text-[14px] font-medium text-ink-2 hover:text-ink hover:bg-white/[0.04] transition-colors"
+        >
+          <Snowflake
+            className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+              holidayMode ? 'text-[#7dd3fc]' : 'text-ink-3'
+            }`}
+          />
+          <span className="relative truncate flex-1 text-left hidden lg:block">Winter theme</span>
+          <span
+            className={`hidden lg:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide transition-colors ${
+              holidayMode
+                ? 'bg-[#7dd3fc]/15 text-[#bae6fd]'
+                : 'bg-white/[0.06] text-ink-3'
+            }`}
+          >
+            {holidayMode ? 'ON' : 'OFF'}
+          </span>
+        </button>
+        <button
+          type="button"
           onClick={() => setAboutOpen(true)}
           aria-label="About Ohm and updates"
           title={`About Ohm (${versionLabel})`}
@@ -309,6 +338,8 @@ export const MobileNav: React.FC = () => {
     activePlaylistId,
     setAboutOpen,
     setReceiptOpen,
+    holidayMode,
+    toggleHolidayMode,
     desktopVersion,
     updateStatus,
   } = usePlayerStore(
@@ -323,6 +354,8 @@ export const MobileNav: React.FC = () => {
       activePlaylistId: s.activePlaylistId,
       setAboutOpen: s.setAboutOpen,
       setReceiptOpen: s.setReceiptOpen,
+      holidayMode: s.holidayMode,
+      toggleHolidayMode: s.toggleHolidayMode,
       desktopVersion: s.desktopVersion,
       updateStatus: s.updateStatus,
     }))
@@ -487,6 +520,29 @@ export const MobileNav: React.FC = () => {
                 >
                   <ReceiptIcon className="w-4 h-4 shrink-0 text-accent" />
                   <span className="flex-1 text-left truncate">Sound receipt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleHolidayMode}
+                  aria-label={`Winter theme: ${holidayMode ? 'ON' : 'OFF'}`}
+                  aria-pressed={holidayMode}
+                  className="w-full h-10 px-3 rounded-md flex items-center gap-3 text-sm font-medium text-ink-2 hover:text-ink hover:bg-white/[0.04] transition-colors"
+                >
+                  <Snowflake
+                    className={`w-4 h-4 shrink-0 transition-colors ${
+                      holidayMode ? 'text-[#7dd3fc]' : 'text-ink-3'
+                    }`}
+                  />
+                  <span className="flex-1 text-left truncate">Winter theme</span>
+                  <span
+                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide transition-colors ${
+                      holidayMode
+                        ? 'bg-[#7dd3fc]/15 text-[#bae6fd]'
+                        : 'bg-white/[0.06] text-ink-3'
+                    }`}
+                  >
+                    {holidayMode ? 'ON' : 'OFF'}
+                  </span>
                 </button>
                 <button
                   type="button"

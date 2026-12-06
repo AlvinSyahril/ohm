@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 
+type AtmosphereMode = 'ember' | 'snow';
+
 interface Mote {
   x: number;
   y: number;
@@ -16,24 +18,37 @@ interface Mote {
 interface EmberDriftCanvasProps {
   active: boolean;
   isPlaying: boolean;
+  mode?: AtmosphereMode;
 }
 
-const TONE_RGB: Record<Mote['tone'], string> = {
+const EMBER_TONE_RGB: Record<Mote['tone'], string> = {
   silver: '226, 232, 228',
   amber: '224, 194, 152',
   accent: '46, 184, 114',
 };
 
-function createMote(width: number, height: number, scatterY = true): Mote {
+const SNOW_TONE_RGB: Record<Mote['tone'], string> = {
+  silver: '236, 244, 252',
+  amber: '198, 224, 246',
+  accent: '255, 255, 255',
+};
+
+function createMote(
+  width: number,
+  height: number,
+  scatterY = true,
+  mode: AtmosphereMode = 'ember'
+): Mote {
   const roll = Math.random();
   const tone: Mote['tone'] = roll < 0.62 ? 'silver' : roll < 0.85 ? 'amber' : 'accent';
+  const isSnow = mode === 'snow';
   return {
     x: Math.random() * width,
-    y: scatterY ? Math.random() * height : height + Math.random() * 20,
+    y: scatterY ? Math.random() * height : isSnow ? -10 - Math.random() * 20 : height + Math.random() * 20,
     vx: (Math.random() - 0.5) * 8,
-    vy: -(5 + Math.random() * 11),
-    radius: 0.75 + Math.random() * 1.15,
-    baseAlpha: 0.14 + Math.random() * 0.24,
+    vy: isSnow ? 7 + Math.random() * 14 : -(5 + Math.random() * 11),
+    radius: isSnow ? 0.85 + Math.random() * 1.45 : 0.75 + Math.random() * 1.15,
+    baseAlpha: isSnow ? 0.16 + Math.random() * 0.28 : 0.14 + Math.random() * 0.24,
     twinkleSpeed: 0.55 + Math.random() * 1.15,
     phase: Math.random() * Math.PI * 2,
     tone,
@@ -41,11 +56,15 @@ function createMote(width: number, height: number, scatterY = true): Mote {
 }
 
 /**
- * Minimal starlight / ember drift backdrop for the Now Playing stage.
+ * Minimal starlight / ember drift (or winter snow drift) backdrop for the Now Playing stage.
  * Uses smooth star-like shimmer as the base and lets damped bass/energy inertia
  * gently carry drift velocity without distracting flashes.
  */
-export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({ active, isPlaying }) => {
+export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({
+  active,
+  isPlaying,
+  mode = 'ember',
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const playingRef = useRef(isPlaying);
   playingRef.current = isPlaying;
@@ -80,9 +99,9 @@ export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({ active, isPl
 
       const targetCount = Math.min(72, Math.max(36, Math.round((width * height) / 22000)));
       if (motes.length === 0) {
-        motes = Array.from({ length: targetCount }, () => createMote(width, height, true));
+        motes = Array.from({ length: targetCount }, () => createMote(width, height, true, mode));
       } else if (motes.length < targetCount) {
-        while (motes.length < targetCount) motes.push(createMote(width, height, true));
+        while (motes.length < targetCount) motes.push(createMote(width, height, true, mode));
       } else if (motes.length > targetCount) {
         motes.length = targetCount;
       }
@@ -92,20 +111,33 @@ export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({ active, isPl
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
     if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
 
+    const palette = mode === 'snow' ? SNOW_TONE_RGB : EMBER_TONE_RGB;
+    const isSnow = mode === 'snow';
+
     const drawFrame = (nowSec: number, dt: number, smoothBass: number, smoothEnergy: number) => {
       ctx.clearRect(0, 0, width, height);
       const playing = playingRef.current;
-      // Calm starfield when paused; smooth thermal lift driven by sustained energy + damped bass
-      const driftScale = playing ? 0.45 + smoothEnergy * 1.15 + smoothBass * 0.85 : 0.08;
+      // Calm starfield / gentle snowfall when paused; smooth lift or drift when playing
+      const driftScale = isSnow
+        ? playing
+          ? 0.7 + smoothEnergy * 0.85 + smoothBass * 0.55
+          : 0.45
+        : playing
+          ? 0.45 + smoothEnergy * 1.15 + smoothBass * 0.85
+          : 0.08;
       const warmthBoost = playing ? smoothBass * 0.12 + smoothEnergy * 0.08 : 0;
 
       for (let i = 0; i < motes.length; i++) {
         const m = motes[i];
         if (!reducedMotion) {
-          m.x += m.vx * dt * driftScale;
+          const sway = isSnow ? Math.sin(nowSec * m.twinkleSpeed + m.phase) * 7 : 0;
+          m.x += (m.vx + sway) * dt * driftScale;
           m.y += m.vy * dt * driftScale;
 
-          if (m.y < -12) {
+          if (isSnow && m.y > height + 12) {
+            m.y = -10;
+            m.x = Math.random() * width;
+          } else if (!isSnow && m.y < -12) {
             m.y = height + 10;
             m.x = Math.random() * width;
           }
@@ -115,7 +147,7 @@ export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({ active, isPl
 
         const twinkle = 0.65 + 0.35 * Math.sin(nowSec * m.twinkleSpeed + m.phase);
         const alpha = Math.min(0.55, m.baseAlpha * twinkle + (m.tone !== 'silver' ? warmthBoost : warmthBoost * 0.45));
-        ctx.fillStyle = `rgba(${TONE_RGB[m.tone]}, ${alpha.toFixed(3)})`;
+        ctx.fillStyle = `rgba(${palette[m.tone]}, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -177,7 +209,7 @@ export const EmberDriftCanvas: React.FC<EmberDriftCanvasProps> = ({ active, isPl
       ro?.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [active]);
+  }, [active, mode]);
 
   return (
     <canvas
